@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">VSAVCARE monitors foreground apps and social/AI chat text on-device to enforce parental screen-time limits and alert parents to safety risks. Does not set isAccessibilityTool=true per Google Play policy.</string>
+</resources>

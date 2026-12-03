@@ -1,0 +1,32 @@
+# Node / Next.js / TypeScript build artifacts
+node_modules/
+dist/
+.next/
+out/
+*.tsbuildinfo
+
+# Local SQLite database & logs
+apps/backend/data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Android Gradle build outputs & local SDK paths
+local.properties
+.gradle/
+apps/android-child/.gradle/
+apps/android-child/build/
+apps/android-child/app/build/
+apps/android-parent/.gradle/
+apps/android-parent/build/
+apps/android-parent/app/build/
+dist-apks/
+
+# Environment & IDE files
+.env
+.env.local
+.idea/
+.vscode/
+*.iml
+.DS_Store

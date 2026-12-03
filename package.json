@@ -1,0 +1,22 @@
+{
+  "name": "vsavcare-parental-control",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VSAVCARE Cross-Platform Parental Control Suite (Cloud Control Plane, Web Parent Dashboard, Child Simulator, Android Kotlin & iOS Swift Agents)",
+  "workspaces": [
+    "packages/shared",
+    "apps/backend",
+    "apps/web",
+    "apps/child-simulator"
+  ],
+  "scripts": {
+    "dev:backend": "npm --workspace=apps/backend run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "dev:sim": "npm --workspace=apps/child-simulator run dev",
+    "build": "npm --workspace=packages/shared run build && npm --workspace=apps/backend run build && npm --workspace=apps/web run build && npm --workspace=apps/child-simulator run build",
+    "test:e2e": "npm --workspace=apps/child-simulator run test:e2e"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
