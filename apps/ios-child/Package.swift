@@ -12,5 +12,10 @@ let package = Package(
             name: "VSAVCAREKidsShared",
             path: "Shared"
         ),
+        .testTarget(
+            name: "VSAVCAREKidsSharedTests",
+            dependencies: ["VSAVCAREKidsShared"],
+            path: "Tests"
+        ),
     ]
 )

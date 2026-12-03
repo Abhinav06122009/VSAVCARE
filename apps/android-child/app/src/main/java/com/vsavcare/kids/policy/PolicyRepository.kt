@@ -20,8 +20,7 @@ data class KeywordMatch(
 )
 
 /**
- * Offline-resilient local policy store & on-device 11-category keyword scanner.
- * Keeps Instant Block, Downtime schedules, and Web filter rules active even offline or after reboot.
+ * Offline-resilient local policy store & on-device 11-category Hinglish/English keyword scanner.
  */
 object PolicyRepository {
     private const val PREF_NAME = "vsavcare_policy_secure_store"
@@ -110,20 +109,34 @@ object PolicyRepository {
     }
 
     fun isAppBlocked(context: Context, packageName: String): Boolean {
-        if (packageName == context.packageName ||
+        val policy = getPolicy(context) ?: return false
+        return isAppBlockedWithPolicy(
+            policy = policy,
+            packageName = packageName,
+            ownPackageName = context.packageName,
+            launcherPackageName = getDefaultLauncherPackage(context)
+        )
+    }
+
+    fun isAppBlockedWithPolicy(
+        policy: JSONObject,
+        packageName: String,
+        ownPackageName: String,
+        launcherPackageName: String?,
+        now: Calendar = Calendar.getInstance()
+    ): Boolean {
+        if (packageName == ownPackageName ||
             packageName == "com.android.systemui" ||
             packageName == "com.android.settings" ||
             packageName == "com.google.android.permissioncontroller" ||
             packageName == "com.android.permissioncontroller" ||
-            packageName == getDefaultLauncherPackage(context) ||
+            packageName == launcherPackageName ||
             packageName.contains("inputmethod") ||
             packageName.contains("launcher")
         ) {
             return false
         }
-        val policy = getPolicy(context) ?: return false
 
-        // Study / Exam Focus Mode (Whitelist-only study apps)
         if (policy.optBoolean("studyFocusModeEnabled", false)) {
             val studyArr = policy.optJSONArray("studyWhitelistPackages")
             val allowedStudy = mutableSetOf<String>()
@@ -135,7 +148,6 @@ object PolicyRepository {
             return packageName !in allowedStudy
         }
 
-        // Check Always Allowed
         val limits = policy.optJSONArray("appLimits") ?: JSONArray()
         for (i in 0 until limits.length()) {
             val item = limits.getJSONObject(i)
@@ -147,18 +159,15 @@ object PolicyRepository {
             }
         }
 
-        // Check Instant Block
         val blockMode = policy.optString("instantBlockMode", "none")
         if (blockMode != "none") {
             val exp = policy.optString("instantBlockExpiresAt", "")
-            if (exp.isBlank() || !isPastIsoTimestamp(exp)) {
+            if (exp.isBlank() || !isPastIsoTimestamp(exp, now.time)) {
                 return true
             }
         }
 
-        // Check Downtime Schedules
-        val now = Calendar.getInstance()
-        val dow = now.get(Calendar.DAY_OF_WEEK) - 1 // 0=Sun..6=Sat
+        val dow = now.get(Calendar.DAY_OF_WEEK) - 1
         val hhmm = String.format(Locale.US, "%02d:%02d", now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE))
         val schedules = policy.optJSONArray("downtimeSchedules") ?: JSONArray()
         for (i in 0 until schedules.length()) {
@@ -197,8 +206,11 @@ object PolicyRepository {
     }
 
     fun findRiskyKeyword(context: Context, text: String): KeywordMatch? {
+        return findRiskyKeywordWithPolicy(getPolicy(context), text)
+    }
+
+    fun findRiskyKeywordWithPolicy(policy: JSONObject?, text: String): KeywordMatch? {
         val lower = text.lowercase(Locale.US)
-        val policy = getPolicy(context)
 
         val custom = policy?.optJSONArray("customKeywords")
         if (custom != null) {
@@ -238,23 +250,23 @@ object PolicyRepository {
         return "...${text.substring(start, end)}..."
     }
 
-    private fun isPastIsoTimestamp(iso: String): Boolean {
+    private fun isPastIsoTimestamp(iso: String, referenceDate: Date = Date()): Boolean {
         return try {
             val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
             val parsed = fmt.parse(iso.take(19)) ?: return false
-            parsed.before(Date())
+            parsed.before(referenceDate)
         } catch (_: Exception) {
             false
         }
     }
 
-    /**
-     * Evaluates a DNS domain locally against parent's webFilterMode, whitelist, blacklist, and blockedCategories.
-     * Returns true if allowed, false if blocked.
-     */
     fun evaluateDomain(context: Context, domainRaw: String): Boolean {
+        return evaluateDomainWithPolicy(getPolicy(context), domainRaw)
+    }
+
+    fun evaluateDomainWithPolicy(policy: JSONObject?, domainRaw: String): Boolean {
         val domain = domainRaw.lowercase(Locale.US).removePrefix("www.")
-        val policy = getPolicy(context) ?: return true
+        if (policy == null) return true
 
         val whitelist = policy.optJSONArray("webWhitelist") ?: JSONArray()
         for (i in 0 until whitelist.length()) {

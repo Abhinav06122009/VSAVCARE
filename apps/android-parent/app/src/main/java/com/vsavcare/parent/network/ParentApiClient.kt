@@ -19,6 +19,8 @@ object ParentApiClient {
     var baseUrl: String = "http://192.168.1.2:4000"
     var jwtToken: String? = null
 
+    fun normalizeBaseUrl(raw: String): String = raw.trim().trimEnd('/')
+
     fun initSession(context: Context) {
         val prefs = context.getSharedPreferences("vsavcare_parent_prefs", Context.MODE_PRIVATE)
         baseUrl = prefs.getString("server_url", baseUrl) ?: baseUrl
@@ -26,7 +28,7 @@ object ParentApiClient {
     }
 
     fun saveBaseUrl(context: Context, url: String) {
-        val clean = url.trim().trimEnd('/')
+        val clean = normalizeBaseUrl(url)
         baseUrl = clean
         context.getSharedPreferences("vsavcare_parent_prefs", Context.MODE_PRIVATE)
             .edit().putString("server_url", clean).apply()
@@ -75,16 +77,42 @@ object ParentApiClient {
         }.start()
     }
 
+    fun parseDevicesJson(raw: String): List<DeviceSummary> {
+        val arr: JSONArray = JSONObject(raw).getJSONArray("devices")
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            DeviceSummary(o.getString("id"), o.getString("name"), o.getString("platform"), o.getBoolean("isOnline"), o.getInt("batteryLevel"))
+        }
+    }
+
+    fun parseUnlockRequestsJson(raw: String): List<UnlockRequestItem> {
+        val arr = JSONObject(raw).getJSONArray("requests")
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            UnlockRequestItem(
+                o.getString("id"),
+                o.getString("app_name"),
+                o.getString("reason"),
+                o.getInt("requested_minutes"),
+                o.getString("status")
+            )
+        }
+    }
+
+    fun parseWeeklyReportJson(raw: String): WeeklySummary {
+        val rep = JSONObject(raw).getJSONObject("report")
+        return WeeklySummary(
+            rep.getInt("totalScreenMinutes"),
+            rep.getInt("dailyAverageMinutes"),
+            rep.getInt("blockedWebCount"),
+            rep.getInt("safetyAlertsCount")
+        )
+    }
+
     fun fetchDevices(): Result<List<DeviceSummary>> = runCatching {
         val token = jwtToken ?: error("Not logged in")
         val req = Request.Builder().url("$baseUrl/api/devices").addHeader("Authorization", "Bearer $token").get().build()
-        http.newCall(req).execute().use { res ->
-            val arr: JSONArray = JSONObject(res.body?.string().orEmpty()).getJSONArray("devices")
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                DeviceSummary(o.getString("id"), o.getString("name"), o.getString("platform"), o.getBoolean("isOnline"), o.getInt("batteryLevel"))
-            }
-        }
+        http.newCall(req).execute().use { res -> parseDevicesJson(res.body?.string().orEmpty()) }
     }
 
     fun generatePairingCode(): Result<String> = runCatching {
@@ -116,19 +144,7 @@ object ParentApiClient {
     fun fetchUnlockRequests(): Result<List<UnlockRequestItem>> = runCatching {
         val token = jwtToken ?: error("Not logged in")
         val req = Request.Builder().url("$baseUrl/api/unlock-requests").addHeader("Authorization", "Bearer $token").get().build()
-        http.newCall(req).execute().use { res ->
-            val arr = JSONObject(res.body?.string().orEmpty()).getJSONArray("requests")
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                UnlockRequestItem(
-                    o.getString("id"),
-                    o.getString("app_name"),
-                    o.getString("reason"),
-                    o.getInt("requested_minutes"),
-                    o.getString("status")
-                )
-            }
-        }
+        http.newCall(req).execute().use { res -> parseUnlockRequestsJson(res.body?.string().orEmpty()) }
     }
 
     fun resolveUnlockRequest(requestId: String, status: String): Result<Unit> = runCatching {
@@ -144,14 +160,6 @@ object ParentApiClient {
     fun fetchWeeklyReport(deviceId: String): Result<WeeklySummary> = runCatching {
         val token = jwtToken ?: error("Not logged in")
         val req = Request.Builder().url("$baseUrl/api/devices/$deviceId/weekly-report").addHeader("Authorization", "Bearer $token").get().build()
-        http.newCall(req).execute().use { res ->
-            val rep = JSONObject(res.body?.string().orEmpty()).getJSONObject("report")
-            WeeklySummary(
-                rep.getInt("totalScreenMinutes"),
-                rep.getInt("dailyAverageMinutes"),
-                rep.getInt("blockedWebCount"),
-                rep.getInt("safetyAlertsCount")
-            )
-        }
+        http.newCall(req).execute().use { res -> parseWeeklyReportJson(res.body?.string().orEmpty()) }
     }
 }
