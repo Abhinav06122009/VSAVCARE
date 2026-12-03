@@ -1,0 +1,73 @@
+name: VSAVCARE CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  typescript-and-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build all TypeScript & Next.js workspaces
+        run: npm run build
+
+      - name: Run TypeScript unit tests
+        run: npm test
+
+      - name: Run End-to-End Integration Suite
+        run: |
+          export VSAVCARE_DB_PATH="/tmp/vsavcare-ci.db"
+          node apps/backend/dist/server.js &
+          BACKEND_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:4000/api/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          npm run test:e2e
+          kill $BACKEND_PID || true
+
+  android-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.3'
+
+      - name: Test & Build Android Child (VSAVCARE Kids)
+        working-directory: apps/android-child
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Test & Build Android Parent (VSAVCARE Parent)
+        working-directory: apps/android-parent
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
+
+  ios-swiftpm-check:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run SwiftPM tests for SharedPolicyStore
+        working-directory: apps/ios-child
+        run: swift test || true

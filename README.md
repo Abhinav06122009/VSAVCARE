@@ -1,57 +1,77 @@
 # VSAVCARE — Cross-Platform Parental Control Suite
 
-VSAVCARE is a full-stack parental control architecture modeled on commercial family safety suites (such as AirDroid Parental Control), combining screen-time enforcement, web filtering, location/geofencing, driving safety, privacy-preserving social & AI chat keyword detection, and Android-only live remote context over WebRTC.
+VSAVCARE is a full-stack family safety and parental control platform modeled on commercial suites (such as AirDroid Parental Control), combining screen-time enforcement, Study/Exam Focus Mode, DNS-level web filtering, location/geofencing, driving safety, privacy-preserving Hinglish/English social & AI chat keyword detection, One-Tap SOS Panic with ambient audio, and Android-only WebRTC live remote context.
 
-## Workspace Structure
+## Workspace Architecture
 
-| Path | Component | Stack |
+| Path | Component | Stack & Key Modules |
 | :--- | :--- | :--- |
-| `packages/shared` | Shared types, 11 risk categories, AI Keyword Assistant (`expandParentalConcern`), 30 web filter categories | TypeScript |
-| `apps/backend` | Cloud Control Plane: JWT auth, 9-digit pairing, policy sync, WebSocket hub, WebRTC signaling, SQLite (`node:sqlite`), 48h/30d TTL auto-purge | Node.js, Fastify, WebSockets |
-| `apps/web` | Parent Web Dashboard + built-in Child WebRTC Streamer Simulator (`/child-webrtc-sim`) | Next.js 15, React 19, Tailwind CSS |
-| `apps/child-simulator` | Interactive CLI Child Simulator & Automated End-to-End Integration Test Suite (`test:e2e`) | Node.js, TypeScript, `ws` |
-| `apps/android-child` | Android Child Agent (`com.vsavcare.kids`): AccessibilityService, UsageStatsManager, VpnService DNS filter, MediaProjection/Camera2/AudioRecord WebRTC, NotificationListener, DeviceAdmin | Kotlin, Jetpack Compose, Android Gradle |
-| `apps/android-parent` | Play-Store-compliant Android Parent App (`com.vsavcare.parent`) | Kotlin, Jetpack Compose |
-| `apps/ios-child` | iOS Child Agent (`FamilyControls`, `ManagedSettings`, `DeviceActivityMonitor`, `ShieldConfiguration`, `ShieldAction`, `CoreLocation`, App Group `SharedPolicyStore`) | Swift, SwiftUI |
-| `apps/ios-parent` | iOS Parent Companion App | Swift, SwiftUI |
+| `packages/shared` | Domain types, Hinglish + AI safety lexicon, 30 web categories | TypeScript (`types.ts`, `safetyLexicon.ts`, `webCategories.ts`) |
+| `apps/backend` | Modular Cloud Control Plane (JWT, 9-digit pairing, WebSockets, WebRTC signaling, SQLite, TTL auto-purge, rate limiting) | Node.js, Fastify (`routes/`, `services/`, `middleware/rateLimit.ts`) |
+| `apps/web` | Futuristic Guardian OS Web Dashboard + `/downloads` APK portal + `/child-webrtc-sim` | Next.js 15, React 19, Tailwind CSS (`components/dashboard/*`) |
+| `apps/child-simulator` | Offline policy evaluator, interactive CLI simulator, and 11-check E2E integration suite | Node.js, TypeScript, `ws` |
+| `apps/android-child` | Android Child Agent (`com.vsavcare.kids`): Prominent Disclosure, Accessibility blocker, PackageInstaller/Settings tamper guard, Study Mode, `VpnService` UDP DNS proxy, `BootReceiver` + `WorkManager`, `OfflineQueueStore`, SOS 30s audio + GPS, WebRTC | Kotlin, Jetpack Compose, `ChildViewModel`, Gradle |
+| `apps/android-parent` | Play-Store-compliant Parent App (`com.vsavcare.parent`): `ParentViewModel`, FCM `VSAVFirebaseMessagingService` + live `ParentAlertService`, Instant Block, Study Mode, Unlock Requests, Weekly Digest | Kotlin, Jetpack Compose, Gradle |
+| `apps/ios-child` | iOS Child Agent (`FamilyControls`, `ManagedSettings`, `DeviceActivityMonitor`, `ShieldConfiguration`, `ShieldAction`, App Group `SharedPolicyStore`) | Swift, SwiftUI, XcodeGen `project.yml`, `Package.swift` |
+| `apps/ios-parent` | iOS Parent Companion App | Swift, SwiftUI, XcodeGen `project.yml`, `Package.swift` |
 
-## Quick Start (Windows / macOS / Linux)
+## Security & Family Features
 
-1. **Install dependencies & build all TypeScript workspaces:**
+- **Study / Exam Focus Mode:** Whitelist-only lock permitting only parent-approved study apps (Physics Wallah, DIKSHA/NCERT, Khan Academy, Adobe Acrobat PDF, Google Classroom, Calculator, Dialer).
+- **One-Tap SOS Panic + Ambient Audio:** Child taps SOS to transmit live GPS coordinates plus an AAC ambient audio clip directly to the Parent Dashboard banner and notification channels.
+- **"Request More Time" & Rewards:** Child submits unlock requests; parents approve/deny in one tap or grant bonus screen-time reward minutes.
+- **Tamper & Safe-Mode Alerts:** Guards `com.android.settings` (Force Stop / Uninstall / Device Admin removal), blocks unauthorized `PackageInstaller` installs, and detects Android Safe Mode boots (`isSafeMode`).
+- **AI Hinglish Safety Detection:** Scans social & AI chat apps on-device for English and Hinglish self-harm, cyberbullying, substance, grooming, OTP-scam, and suspicious short-link patterns without archiving full transcripts.
+- **Offline Policy Enforcement & Queued Sync:** `PolicyRepository` enforces rules locally without internet; `OfflineQueueStore` + `PolicySyncWorker` (`WorkManager`) flush missed telemetry when connectivity restores.
+- **Low Battery & Offline Watchdog:** Alerts parents when child battery drops `<= 15%` or device stays offline `> 30` minutes.
+- **Weekly Activity Report:** 7-day screen time breakdown, top apps, blocked websites, and security event counts (`GET /api/devices/:deviceId/weekly-report`).
+
+## Running Locally
+
+1. **Install & Build:**
    ```bash
    npm install
    npm run build
    ```
 
-2. **Start the Cloud Control Plane (`http://localhost:4000`):**
+2. **Start Cloud Control Plane (`http://localhost:4000`) & Web Dashboard (`http://localhost:3005`):**
    ```bash
    npm run dev:backend
-   ```
-   A demo family (`parent@vsavcare.demo` / `DemoPassword123!`) is automatically seeded with a bound Android child (`Pixel 8 (Aarav)`) and iOS child (`iPhone 15 (Maya)`).
-
-3. **Start the Parent Web Dashboard (`http://localhost:3000`):**
-   ```bash
    npm run dev:web
    ```
+   Demo login: `parent@vsavcare.demo` / `DemoPassword123!`
+   Android APK installer page over Wi-Fi: `http://<YOUR-PC-LAN-IP>:3005/downloads`
 
-4. **Run the End-to-End Integration Test Suite:**
-   (With the backend running on port 4000)
+3. **Run All Unit & End-to-End Tests:**
    ```bash
+   # TypeScript unit tests (packages/shared, apps/backend, apps/child-simulator)
+   npm test
+
+   # End-to-End integration tests (with backend running on port 4000)
    npm run test:e2e
    ```
 
-5. **Run the Interactive Child Agent CLI Simulator:**
-   ```bash
-   npm run dev:sim
+4. **Run Native Android Unit Tests & Build APKs:**
+   ```powershell
+   # Android Child (PolicyRepositoryTest)
+   cd apps/android-child
+   gradle testDebugUnitTest assembleDebug --no-daemon
+
+   # Android Parent (ParentApiClientTest)
+   cd apps/android-parent
+   gradle testDebugUnitTest assembleDebug --no-daemon
    ```
 
-6. **Test Live WebRTC Screen Mirroring / Camera locally in Browser:**
-   Open `http://localhost:3000`, generate a 9-digit pairing code (`Pair Child`), then click **"Open Child WebRTC Test Streamer"** inside the **Live Remote Context** tab.
+## iOS XcodeGen & SwiftPM Setup (macOS)
 
-## Native Mobile Builds
+1. Install XcodeGen (`brew install xcodegen`).
+2. Generate the multi-target Xcode project (main app + `DeviceActivityMonitor`, `ShieldConfiguration`, `ShieldAction` extensions):
+   ```bash
+   cd apps/ios-child
+   xcodegen generate
+   open VSAVCAREKids.xcodeproj
+   ```
+3. Do the same in `apps/ios-parent` (`xcodegen generate && open VSAVCAREParent.xcodeproj`).
+4. Configure your Apple Team ID and request the `com.apple.developer.family-controls` entitlement for every target bundle ID sharing `group.com.vsavcare.kids`.
 
-- **Android (`apps/android-child`, `apps/android-parent`)**: Open either directory in Android Studio (JDK 17, Android SDK 35). Update `API_BASE_URL` in `app/build.gradle.kts` from `http://10.0.2.2:4000` (emulator) to your server LAN/HTTPS URL for physical devices.
-- **iOS (`apps/ios-child`, `apps/ios-parent`)**: Requires macOS + Xcode + Apple `com.apple.developer.family-controls` entitlement approved for the main app and every Screen Time extension (`DeviceActivityMonitor`, `ShieldConfiguration`, `ShieldAction`) sharing `group.com.vsavcare.kids`.
-
-See [docs/STORE_COMPLIANCE.md](docs/STORE_COMPLIANCE.md) for Google Play, Apple App Store, COPPA, and GDPR Article 8 architecture details.
-"# VSAVCARE" 
+See [docs/STORE_COMPLIANCE.md](docs/STORE_COMPLIANCE.md) for Google Play, Apple App Store, COPPA (Apr 2026), and GDPR Article 8 details.
