@@ -1,4 +1,4 @@
-import type { DevicePolicy } from '@vsavcare/shared';
+import { DEFAULT_STUDY_APPS, type DevicePolicy } from '@vsavcare/shared';
 
 export interface AppLaunchDecision {
   allowed: boolean;
@@ -12,18 +12,27 @@ export interface AppLaunchDecision {
 export function evaluateAppLaunch(policy: DevicePolicy, packageName: string, now = new Date()): AppLaunchDecision {
   const appRule = policy.appLimits.find((a) => a.packageName === packageName);
 
+  // 1. Study / Exam Focus Mode (Whitelist-only study apps)
+  if (policy.studyFocusModeEnabled) {
+    const studyPkgs = policy.studyWhitelistPackages ?? DEFAULT_STUDY_APPS.map((s) => s.packageName);
+    if (studyPkgs.includes(packageName)) {
+      return { allowed: true, reason: 'Allowed during Study / Exam Focus Mode' };
+    }
+    return { allowed: false, reason: 'Blocked by Study / Exam Focus Mode' };
+  }
+
   if (appRule?.alwaysAllowed) {
     return { allowed: true, reason: 'Always Allowed app' };
   }
 
-  // 1. Instant Block check
+  // 2. Instant Block check
   if (policy.instantBlockMode !== 'none') {
     if (!policy.instantBlockExpiresAt || new Date(policy.instantBlockExpiresAt) > now) {
       return { allowed: false, reason: `Instant Block active (${policy.instantBlockMode})` };
     }
   }
 
-  // 2. Downtime Schedule check
+  // 3. Downtime Schedule check
   const day = now.getDay();
   const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   for (const sched of policy.downtimeSchedules) {
@@ -33,15 +42,16 @@ export function evaluateAppLaunch(policy: DevicePolicy, packageName: string, now
     }
   }
 
-  // 3. Total Daily Limit check
+  // 4. Total Daily Limit check (includes bonus reward minutes)
   if (policy.totalDailyLimitMinutes !== null) {
     const totalUsed = policy.appLimits.reduce((acc, a) => acc + a.usedTodayMinutes, 0);
-    if (totalUsed >= policy.totalDailyLimitMinutes) {
-      return { allowed: false, reason: `Total daily screen limit (${policy.totalDailyLimitMinutes}m) reached` };
+    const effectiveLimit = policy.totalDailyLimitMinutes + (policy.bonusRewardMinutesToday ?? 0);
+    if (totalUsed >= effectiveLimit) {
+      return { allowed: false, reason: `Total daily screen limit (${effectiveLimit}m) reached` };
     }
   }
 
-  // 4. Individual App Limit check
+  // 5. Individual App Limit check
   if (appRule) {
     if (appRule.dailyLimitMinutes === 0) {
       return { allowed: false, reason: `${appRule.appName} is blocked by parent` };
@@ -58,6 +68,5 @@ function isWithinTimeRange(current: string, start: string, end: string): boolean
   if (start <= end) {
     return current >= start && current < end;
   }
-  // Overnight window (e.g. 21:30 -> 06:30)
   return current >= start || current < end;
 }

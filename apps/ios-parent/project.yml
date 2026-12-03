@@ -1,0 +1,17 @@
+name: VSAVCAREParent
+options:
+  bundleIdPrefix: com.vsavcare
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  VSAVCAREParent:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    entitlements:
+      path: VSAVCAREParent.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vsavcare.parent
+        INFOPLIST_FILE: App/Info.plist

@@ -198,8 +198,31 @@ async function runE2E() {
   assert.equal(secRes.status, 201);
   console.log('✓ 10. Child SOS Panic Alert & Anti-Tamper Security Event verified');
 
+  // 11. Study Focus Mode, Bonus Reward & Weekly Activity Report
+  const studyPol = await api<{ policy: DevicePolicy }>(`/api/devices/${androidId}/policy`, 'PUT', parentToken, {
+    studyFocusModeEnabled: true,
+    studyWhitelistPackages: ['xyz.penpencil.physicswala', 'in.gov.diksha.app'],
+  });
+  assert.equal(studyPol.status, 200);
+  assert.equal(evaluateAppLaunch(studyPol.data.policy, 'xyz.penpencil.physicswala').allowed, true);
+  assert.equal(evaluateAppLaunch(studyPol.data.policy, 'com.zhiliaoapp.musically').allowed, false);
+
+  const rewRes = await api<{ reward: { bonusMinutes: number }; policy: DevicePolicy }>(
+    `/api/devices/${androidId}/rewards`,
+    'POST',
+    parentToken,
+    { title: 'Completed NCERT Chapter', bonusMinutes: 20 }
+  );
+  assert.equal(rewRes.status, 201);
+  assert.equal(rewRes.data.policy.bonusRewardMinutesToday, 20);
+
+  const repRes = await api<{ report: { dailyBreakdown: unknown[] } }>(`/api/devices/${androidId}/weekly-report`, 'GET', parentToken);
+  assert.equal(repRes.status, 200);
+  assert.equal(repRes.data.report.dailyBreakdown.length, 7);
+  console.log('✓ 11. Study/Exam Focus Mode, Bonus Reward & Weekly Activity Digest verified');
+
   ws.close();
-  console.log('\nALL 10 END-TO-END CHECKS PASSED!');
+  console.log('\nALL 11 END-TO-END CHECKS PASSED!');
 }
 
 runE2E().catch((err) => {

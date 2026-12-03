@@ -204,6 +204,8 @@ export function initDatabase(): void {
       latitude REAL,
       longitude REAL,
       note TEXT NOT NULL,
+      audio_base64 TEXT,
+      audio_duration_seconds INTEGER DEFAULT 0,
       acknowledged INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       FOREIGN KEY (device_id) REFERENCES child_devices(id) ON DELETE CASCADE
@@ -219,11 +221,41 @@ export function initDatabase(): void {
       FOREIGN KEY (device_id) REFERENCES child_devices(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS reward_grants (
+      id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL,
+      family_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      bonus_minutes INTEGER NOT NULL,
+      granted_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (device_id) REFERENCES child_devices(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS parent_push_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      family_id TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      fcm_token TEXT NOT NULL UNIQUE,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_notifications_expires ON notifications_sync(expires_at);
     CREATE INDEX IF NOT EXISTS idx_usage_device_date ON app_usage(device_id, date);
     CREATE INDEX IF NOT EXISTS idx_location_device_time ON location_points(device_id, recorded_at);
     CREATE INDEX IF NOT EXISTS idx_alerts_device_time ON keyword_alerts(device_id, created_at);
   `);
+
+  // Safe additive migration for existing DBs
+  const sosCols = db.prepare(`PRAGMA table_info(sos_alerts)`).all() as Array<{ name: string }>;
+  if (!sosCols.some((c) => c.name === 'audio_base64')) {
+    db.exec(`ALTER TABLE sos_alerts ADD COLUMN audio_base64 TEXT`);
+  }
+  if (!sosCols.some((c) => c.name === 'audio_duration_seconds')) {
+    db.exec(`ALTER TABLE sos_alerts ADD COLUMN audio_duration_seconds INTEGER DEFAULT 0`);
+  }
 }
 
 export function createDefaultPolicy(deviceId: string, platform: ChildPlatform): DevicePolicy {
@@ -235,6 +267,18 @@ export function createDefaultPolicy(deviceId: string, platform: ChildPlatform): 
     instantBlockMode: 'none',
     instantBlockExpiresAt: null,
     autoBlockNewApps: platform === 'android',
+    studyFocusModeEnabled: false,
+    studyWhitelistPackages: [
+      'xyz.penpencil.physicswala',
+      'in.gov.diksha.app',
+      'org.khanacademy.android',
+      'com.adobe.reader',
+      'com.google.android.apps.classroom',
+      'com.google.android.apps.docs',
+      'com.android.calculator2',
+      'com.android.dialer',
+    ],
+    bonusRewardMinutesToday: 0,
     appLimits: [
       { packageName: 'com.zhiliaoapp.musically', appName: 'TikTok', dailyLimitMinutes: 45, alwaysAllowed: false, usedTodayMinutes: 0 },
       { packageName: 'com.instagram.android', appName: 'Instagram', dailyLimitMinutes: 45, alwaysAllowed: false, usedTodayMinutes: 0 },

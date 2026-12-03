@@ -64,7 +64,7 @@ export interface ChildDevice {
   agentVersion: string;
   isOnline: boolean;
   batteryLevel: number;
-  isSupervised: boolean; // iOS Supervision Mode or Android DeviceAdmin active
+  isSupervised: boolean;
   accessibilityEnabled: boolean;
   vpnFilterEnabled: boolean;
   lastSeenAt: string;
@@ -87,7 +87,7 @@ export interface DowntimeSchedule {
   daysOfWeek: number[]; // 0=Sun..6=Sat
   startTime: string; // HH:mm
   endTime: string; // HH:mm
-  geofenceId?: string | null; // Android-only area-triggered downtime
+  geofenceId?: string | null;
 }
 
 export interface WebTimeLimitRule {
@@ -98,6 +98,22 @@ export interface WebTimeLimitRule {
   downtimeEnd?: string | null;
 }
 
+export interface StudyAppSpec {
+  packageName: string;
+  appName: string;
+}
+
+export const DEFAULT_STUDY_APPS: StudyAppSpec[] = [
+  { packageName: 'xyz.penpencil.physicswala', appName: 'Physics Wallah (PW)' },
+  { packageName: 'in.gov.diksha.app', appName: 'DIKSHA / NCERT' },
+  { packageName: 'org.khanacademy.android', appName: 'Khan Academy' },
+  { packageName: 'com.adobe.reader', appName: 'Adobe Acrobat PDF' },
+  { packageName: 'com.google.android.apps.classroom', appName: 'Google Classroom' },
+  { packageName: 'com.google.android.apps.docs', appName: 'Google Docs' },
+  { packageName: 'com.android.calculator2', appName: 'Calculator' },
+  { packageName: 'com.android.dialer', appName: 'Phone' },
+];
+
 export interface DevicePolicy {
   deviceId: string;
   version: number;
@@ -105,14 +121,17 @@ export interface DevicePolicy {
   totalDailyLimitMinutes: number | null;
   instantBlockMode: InstantBlockMode;
   instantBlockExpiresAt: string | null;
-  autoBlockNewApps: boolean; // Android-only
+  autoBlockNewApps: boolean;
+  studyFocusModeEnabled?: boolean;
+  studyWhitelistPackages?: string[];
+  bonusRewardMinutesToday?: number;
   appLimits: AppTimeLimit[];
   downtimeSchedules: DowntimeSchedule[];
   webFilterMode: WebFilterMode;
   blockedCategories: string[];
   webBlacklist: string[];
   webWhitelist: string[];
-  webTimeLimits: WebTimeLimitRule[]; // iOS-exclusive
+  webTimeLimits: WebTimeLimitRule[];
   callFilterMode: CallFilterMode;
   callFilterNumbers: string[];
   smsKeywordDetectionEnabled: boolean;
@@ -129,26 +148,6 @@ export interface DevicePolicy {
   safeSearchEnabled?: boolean;
   phishingLinkGuardEnabled?: boolean;
   sosEnabled?: boolean;
-}
-
-export interface SosAlert {
-  id: string;
-  deviceId: string;
-  familyId: string;
-  latitude: number | null;
-  longitude: number | null;
-  note: string;
-  acknowledged: boolean;
-  createdAt: string;
-}
-
-export interface SecurityEvent {
-  id: string;
-  deviceId: string;
-  eventType: 'tamper_attempt' | 'package_install_blocked' | 'phishing_blocked' | 'vpn_bypass_attempt' | 'sos';
-  details: string;
-  severity: 'medium' | 'high' | 'critical';
-  createdAt: string;
 }
 
 export type RiskCategoryId =
@@ -172,10 +171,64 @@ export interface KeywordAlert {
   appName: string;
   riskCategory: RiskCategoryId | 'inappropriate_image';
   matchedKeyword: string;
-  excerptRedacted: string; // Minimal privacy-safe snippet, never full transcript archiving
+  excerptRedacted: string;
   severity: 'low' | 'medium' | 'high' | 'critical';
-  screenshotBase64?: string | null; // Optional capture for Android social alerts
+  screenshotBase64?: string | null;
   createdAt: string;
+}
+
+export interface SosAlert {
+  id: string;
+  deviceId: string;
+  familyId: string;
+  latitude: number | null;
+  longitude: number | null;
+  note: string;
+  audioBase64?: string | null;
+  audioDurationSeconds?: number;
+  acknowledged: boolean;
+  createdAt: string;
+}
+
+export interface SecurityEvent {
+  id: string;
+  deviceId: string;
+  eventType:
+    | 'tamper_attempt'
+    | 'safe_mode_boot'
+    | 'package_install_blocked'
+    | 'phishing_blocked'
+    | 'vpn_bypass_attempt'
+    | 'low_battery'
+    | 'device_offline'
+    | 'sos';
+  details: string;
+  severity: 'medium' | 'high' | 'critical';
+  createdAt: string;
+}
+
+export interface RewardGrant {
+  id: string;
+  deviceId: string;
+  familyId: string;
+  title: string;
+  bonusMinutes: number;
+  grantedBy: string;
+  createdAt: string;
+}
+
+export interface WeeklyActivityReport {
+  deviceId: string;
+  deviceName: string;
+  periodStart: string;
+  periodEnd: string;
+  totalScreenMinutes: number;
+  dailyAverageMinutes: number;
+  blockedWebCount: number;
+  safetyAlertsCount: number;
+  securityEventsCount: number;
+  topApps: Array<{ packageName: string; appName: string; totalMinutes: number }>;
+  dailyBreakdown: Array<{ date: string; minutes: number }>;
 }
 
 export interface SyncedNotification {
@@ -186,13 +239,13 @@ export interface SyncedNotification {
   title: string;
   body: string;
   createdAt: string;
-  expiresAt: string; // Strict 48h TTL per Play Store Data Safety & privacy policy
+  expiresAt: string;
 }
 
 export interface AppUsageRecord {
   id: string;
   deviceId: string;
-  date: string; // YYYY-MM-DD
+  date: string;
   packageName: string;
   appName: string;
   screenTimeMinutes: number;
@@ -218,10 +271,10 @@ export interface GeofenceZone {
   zoneType: 'safe' | 'restricted';
   latitude: number;
   longitude: number;
-  radiusMeters: number; // e.g., 100 m
+  radiusMeters: number;
   alertOnEnter: boolean;
   alertOnExit: boolean;
-  triggerDowntimeOnEnter: boolean; // Android-only area-triggered downtime
+  triggerDowntimeOnEnter: boolean;
 }
 
 export interface LocationPoint {
@@ -276,15 +329,20 @@ export interface ComplianceConsentRecord {
   jurisdiction: 'US_COPPA' | 'EU_GDPR_K' | 'UK_AADC' | 'GLOBAL';
   verifiableConsentMethod: 'email_otp_ack' | 'payment_card_microcheck' | 'signed_guardian_attestation';
   childAgeBracket: 'under_13' | '13_to_15' | '16_to_17';
-  retentionDaysUsage: number; // 30
-  retentionHoursNotifications: number; // 48
+  retentionDaysUsage: number;
+  retentionHoursNotifications: number;
   consentedAt: string;
 }
 
 export type WsSignalMessage =
   | { type: 'auth'; token: string }
   | { type: 'policy_updated'; deviceId: string; policy: DevicePolicy }
-  | { type: 'command'; deviceId: string; command: 'instant_block' | 'release_block' | 'sync_now' | 'start_stream' | 'stop_stream' | 'toggle_flashlight'; payload?: Record<string, unknown> }
+  | {
+      type: 'command';
+      deviceId: string;
+      command: 'instant_block' | 'release_block' | 'sync_now' | 'start_stream' | 'stop_stream' | 'toggle_flashlight';
+      payload?: Record<string, unknown>;
+    }
   | { type: 'webrtc_signal'; deviceId: string; fromRole: UserRole; streamKind?: LiveStreamKind; signal: Record<string, unknown> }
   | { type: 'telemetry_event'; deviceId: string; event: string; data: unknown }
   | { type: 'device_status'; deviceId: string; isOnline: boolean; batteryLevel: number }

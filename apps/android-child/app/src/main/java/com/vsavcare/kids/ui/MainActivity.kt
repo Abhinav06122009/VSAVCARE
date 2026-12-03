@@ -2,23 +2,20 @@ package com.vsavcare.kids.ui
 
 import android.Manifest
 import android.app.Activity
-import android.app.AppOpsManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.location.LocationManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import android.os.Process
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,15 +46,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.vsavcare.kids.admin.TamperDeviceAdminReceiver
-import com.vsavcare.kids.location.LocationGeofenceService
 import com.vsavcare.kids.media.LiveMediaService
 import com.vsavcare.kids.network.ControlPlaneClient
 import com.vsavcare.kids.policy.PolicyRepository
-import com.vsavcare.kids.usage.UsageTrackerService
 import com.vsavcare.kids.vpn.ParentalVpnService
-import kotlin.concurrent.thread
+import com.vsavcare.kids.work.PolicySyncWorker
 
 private val CyberDarkTheme = darkColorScheme(
     primary = Color(0xFF22D3EE),
@@ -68,6 +63,7 @@ private val CyberDarkTheme = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    private val viewModel: ChildViewModel by viewModels()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -75,8 +71,9 @@ class MainActivity : ComponentActivity() {
         val locGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (locGranted && PolicyRepository.getToken(this) != null) {
-            startLocationServiceSafely()
+            viewModel.startLocationServiceSafely()
         }
+        viewModel.refreshDiagnostics()
     }
 
     private val mediaProjectionLauncher = registerForActivityResult(
@@ -96,6 +93,7 @@ class MainActivity : ComponentActivity() {
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
             startService(Intent(this, ParentalVpnService::class.java))
+            viewModel.refreshDiagnostics()
         }
     }
 
@@ -111,307 +109,57 @@ class MainActivity : ComponentActivity() {
 
         if (PolicyRepository.getToken(this) != null) {
             ControlPlaneClient.connectWebSocket(this)
-            startUsageServiceSafely()
-            startLocationServiceSafely()
+            PolicySyncWorker.schedule(this)
+            viewModel.startUsageServiceSafely()
+            viewModel.startLocationServiceSafely()
         }
 
         setContent {
             MaterialTheme(colorScheme = CyberDarkTheme) {
+                val ui by viewModel.state.collectAsState()
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    var serverUrl by remember { mutableStateOf(PolicyRepository.getServerUrl(this@MainActivity)) }
-                    var pairingCode by remember { mutableStateOf("") }
-                    var deviceName by remember { mutableStateOf(Build.MODEL ?: "Child Android Phone") }
-                    var isBinding by remember { mutableStateOf(false) }
-                    var chatMsg by remember { mutableStateOf("") }
-                    var refreshTick by remember { mutableStateOf(0) }
-                    var status by remember {
-                        mutableStateOf(
-                            if (PolicyRepository.getToken(this) != null)
-                                "Shield Active • Device ${PolicyRepository.getDeviceId(this)?.take(8)}..."
-                            else
-                                "Prominent Disclosure: VSAVCARE uses Accessibility, UsageStats, VPN & Location with guardian consent."
+                    if (!ui.disclosureAccepted) {
+                        ProminentDisclosureScreen(onAccept = { viewModel.acceptDisclosure() })
+                    } else {
+                        ChildAgentContent(
+                            ui = ui,
+                            onRefresh = { viewModel.refreshDiagnostics() },
+                            onBind = { srv, code, name ->
+                                viewModel.bindDevice(srv, code, name) {
+                                    runOnUiThread { requestRuntimePermissions() }
+                                }
+                            },
+                            onRequestPermissions = { requestRuntimePermissions() },
+                            onOpenSettings = { action -> startActivity(Intent(action)) },
+                            onOpenOverlaySettings = {
+                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                            },
+                            onStartVpn = {
+                                val prep = VpnService.prepare(this@MainActivity)
+                                if (prep != null) vpnLauncher.launch(prep)
+                                else startService(Intent(this@MainActivity, ParentalVpnService::class.java))
+                            },
+                            onEnableDeviceAdmin = {
+                                val comp = ComponentName(this@MainActivity, TamperDeviceAdminReceiver::class.java)
+                                startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                    putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, comp)
+                                    putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Prevents unauthorized child uninstallation.")
+                                })
+                            },
+                            onTriggerSos = { viewModel.triggerSosWithAudio() },
+                            onRequestExtraTime = { viewModel.requestExtraTime("com.zhiliaoapp.musically", "TikTok", 15) },
+                            onAllowScreenCast = { launchLiveMedia("screen") },
+                            onSendChat = { msg -> viewModel.sendFamilyChat(msg) }
                         )
-                    }
-
-                    // Trigger recomposition when permissions checked
-                    val _tick = refreshTick
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xFF050811), Color(0xFF0B1328), Color(0xFF050811))
-                                )
-                            )
-                            .verticalScroll(rememberScrollState())
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Futuristic Header Card
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFF0F172A),
-                            border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    "VSAVCARE GUARDIAN KIDS",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF22D3EE),
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "Child Protection Agent",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(status, style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
-                            }
-                        }
-
-                        // Live Protection Matrix
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0F172A),
-                            border = BorderStroke(1.dp, Color(0xFF1E293B)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("SHIELD DIAGNOSTICS", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
-                                    OutlinedButton(onClick = { refreshTick++ }) {
-                                        Text("Refresh", color = Color(0xFF22D3EE))
-                                    }
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    StatusChip("Accessibility", isAccessibilityOn(), Modifier.weight(1f))
-                                    StatusChip("Overlay", Settings.canDrawOverlays(this@MainActivity), Modifier.weight(1f))
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    StatusChip("UsageStats", hasUsageStats(), Modifier.weight(1f))
-                                    StatusChip("VPN DNS", ParentalVpnService.isRunning, Modifier.weight(1f))
-                                }
-                            }
-                        }
-
-                        // Pairing Card
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0F172A),
-                            border = BorderStroke(1.dp, Color(0xFF1E293B)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("FAMILY PAIRING", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
-                                OutlinedTextField(
-                                    value = serverUrl,
-                                    onValueChange = { serverUrl = it },
-                                    label = { Text("Server URL (e.g. http://192.168.1.2:4000)") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = pairingCode,
-                                    onValueChange = { pairingCode = it },
-                                    label = { Text("9-Digit Pairing Code") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = deviceName,
-                                    onValueChange = { deviceName = it },
-                                    label = { Text("Device Name") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Button(
-                                    enabled = !isBinding,
-                                    onClick = {
-                                        isBinding = true
-                                        thread {
-                                            val res = ControlPlaneClient.bindWithNineDigitCode(
-                                                this@MainActivity, serverUrl, pairingCode.trim(), deviceName.trim()
-                                            )
-                                            runOnUiThread {
-                                                isBinding = false
-                                                status = res.fold(
-                                                    onSuccess = {
-                                                        startUsageServiceSafely()
-                                                        requestRuntimePermissions()
-                                                        "Bound & Active • Device ${it.take(8)}..."
-                                                    },
-                                                    onFailure = { "Error: ${it.message}" }
-                                                )
-                                            }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5)),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (isBinding) "Binding..." else "Bind Device to Family", color = Color.White)
-                                }
-                            }
-                        }
-
-                        // Permission Activation Card
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0F172A),
-                            border = BorderStroke(1.dp, Color(0xFF1E293B)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("ACTIVATION STEPS", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
-                                Button(
-                                    onClick = { requestRuntimePermissions() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0891B2)),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("0. Grant Location, Camera, Mic & Notifications", color = Color.White)
-                                }
-                                OutlinedButton(
-                                    onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("1. Enable Accessibility (Allow Restricted Settings first if locked)")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("1b. Allow Display Over Other Apps (Block Shield)")
-                                }
-                                OutlinedButton(
-                                    onClick = { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("2. Grant Usage Stats Access")
-                                }
-                                OutlinedButton(
-                                    onClick = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("3. Enable Notification Sync (48h TTL)")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val prep = VpnService.prepare(this@MainActivity)
-                                        if (prep != null) vpnLauncher.launch(prep)
-                                        else startService(Intent(this@MainActivity, ParentalVpnService::class.java))
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("4. Start Web Filter VPN Tunnel")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val comp = ComponentName(this@MainActivity, TamperDeviceAdminReceiver::class.java)
-                                        startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                                            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, comp)
-                                            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Prevents unauthorized child uninstallation.")
-                                        })
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("5. Activate Uninstall Protection (Device Admin)")
-                                }
-                            }
-                        }
-
-                        if (PolicyRepository.getToken(this@MainActivity) != null) {
-                            // Emergency SOS Panic Card
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = Color(0xFF450A0A).copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, Color(0xFFF43F5E)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("EMERGENCY SOS", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFDA4AF), fontWeight = FontWeight.Bold)
-                                    Button(
-                                        onClick = {
-                                            val coords = getLastKnownCoords()
-                                            ControlPlaneClient.sendSosAlert(
-                                                this@MainActivity,
-                                                coords?.first,
-                                                coords?.second,
-                                                "SOS Emergency triggered by child from VSAVCARE Kids!"
-                                            )
-                                            status = "SOS ALERT SENT WITH GPS TO PARENT!"
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("TRIGGER SOS PANIC ALERT", color = Color.White, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = Color(0xFF0F172A),
-                                border = BorderStroke(1.dp, Color(0xFF1E293B)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("FAMILY COORDINATION", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                ControlPlaneClient.sendUnlockRequest(
-                                                    this@MainActivity, "com.zhiliaoapp.musically", "TikTok", 15, "Homework done!"
-                                                )
-                                                status = "Sent 15m Unlock Request to Parent"
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Ask +15m TikTok")
-                                        }
-                                        OutlinedButton(
-                                            onClick = { launchLiveMedia("screen") },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Allow Screen Cast")
-                                        }
-                                    }
-                                    OutlinedTextField(
-                                        value = chatMsg,
-                                        onValueChange = { chatMsg = it },
-                                        label = { Text("Message Parent") },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Button(
-                                        onClick = {
-                                            if (chatMsg.isNotBlank()) {
-                                                ControlPlaneClient.sendFamilyChat(this@MainActivity, chatMsg.trim())
-                                                chatMsg = ""
-                                                status = "Message sent to Family Chat"
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5)),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Send Family Chat", color = Color.White)
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshDiagnostics()
     }
 
     private fun requestRuntimePermissions() {
@@ -427,24 +175,6 @@ class MainActivity : ComponentActivity() {
         permissionLauncher.launch(perms.toTypedArray())
     }
 
-    private fun startUsageServiceSafely() {
-        try {
-            startForegroundService(Intent(this, UsageTrackerService::class.java))
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun startLocationServiceSafely() {
-        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (hasFine || hasCoarse) {
-            try {
-                startForegroundService(Intent(this, LocationGeofenceService::class.java))
-            } catch (_: Exception) {
-            }
-        }
-    }
-
     private fun launchLiveMedia(kind: String) {
         if (kind == "screen") {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -455,29 +185,174 @@ class MainActivity : ComponentActivity() {
             })
         }
     }
+}
 
-    private fun isAccessibilityOn(): Boolean {
-        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-        return enabled.contains(packageName)
-    }
+@Composable
+private fun ChildAgentContent(
+    ui: ChildUiState,
+    onRefresh: () -> Unit,
+    onBind: (String, String, String) -> Unit,
+    onRequestPermissions: () -> Unit,
+    onOpenSettings: (String) -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onStartVpn: () -> Unit,
+    onEnableDeviceAdmin: () -> Unit,
+    onTriggerSos: () -> Unit,
+    onRequestExtraTime: () -> Unit,
+    onAllowScreenCast: () -> Unit,
+    onSendChat: (String) -> Unit
+) {
+    var serverUrl by remember { mutableStateOf(ui.serverUrl) }
+    var pairingCode by remember { mutableStateOf("") }
+    var deviceName by remember { mutableStateOf(ui.deviceName) }
+    var chatMsg by remember { mutableStateOf("") }
 
-    private fun hasUsageStats(): Boolean {
-        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        val mode = appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
-        return mode == AppOpsManager.MODE_ALLOWED
-    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF050811), Color(0xFF0B1328), Color(0xFF050811))))
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.4f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("VSAVCARE GUARDIAN KIDS", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE), fontWeight = FontWeight.Bold)
+                Text("Child Protection Agent", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                Text(ui.statusText, style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
+            }
+        }
 
-    private fun getLastKnownCoords(): Pair<Double, Double>? {
-        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!hasFine && !hasCoarse) return null
-        return try {
-            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            loc?.let { it.latitude to it.longitude }
-        } catch (_: Exception) {
-            null
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("SHIELD DIAGNOSTICS", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
+                    OutlinedButton(onClick = onRefresh) { Text("Refresh", color = Color(0xFF22D3EE)) }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusChip("Accessibility", ui.accessibilityOn, Modifier.weight(1f))
+                    StatusChip("Overlay", ui.overlayOn, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusChip("UsageStats", ui.usageStatsOn, Modifier.weight(1f))
+                    StatusChip("VPN DNS", ui.vpnOn, Modifier.weight(1f))
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("FAMILY PAIRING", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
+                OutlinedTextField(value = serverUrl, onValueChange = { serverUrl = it }, label = { Text("Server URL") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = pairingCode, onValueChange = { pairingCode = it }, label = { Text("9-Digit Pairing Code") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = deviceName, onValueChange = { deviceName = it }, label = { Text("Device Name") }, modifier = Modifier.fillMaxWidth())
+                Button(
+                    enabled = !ui.isBinding,
+                    onClick = { onBind(serverUrl, pairingCode, deviceName) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (ui.isBinding) "Binding..." else "Bind Device to Family", color = Color.White)
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ACTIVATION STEPS", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
+                Button(onClick = onRequestPermissions, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0891B2)), modifier = Modifier.fillMaxWidth()) {
+                    Text("0. Grant Location, Camera, Mic & Notifications", color = Color.White)
+                }
+                OutlinedButton(onClick = { onOpenSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("1. Enable Accessibility (Allow Restricted Settings first if locked)")
+                }
+                OutlinedButton(onClick = onOpenOverlaySettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("1b. Allow Display Over Other Apps (Block Shield)")
+                }
+                OutlinedButton(onClick = { onOpenSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("2. Grant Usage Stats Access")
+                }
+                OutlinedButton(onClick = { onOpenSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("3. Enable Notification Sync (48h TTL)")
+                }
+                OutlinedButton(onClick = onStartVpn, modifier = Modifier.fillMaxWidth()) {
+                    Text("4. Start Web Filter VPN Tunnel")
+                }
+                OutlinedButton(onClick = onEnableDeviceAdmin, modifier = Modifier.fillMaxWidth()) {
+                    Text("5. Activate Uninstall Protection (Device Admin)")
+                }
+            }
+        }
+
+        if (ui.isBound) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF450A0A).copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, Color(0xFFF43F5E)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("ONE-TAP EMERGENCY SOS (+ GPS & AUDIO)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFDA4AF), fontWeight = FontWeight.Bold)
+                    Button(
+                        enabled = !ui.isCapturingSos,
+                        onClick = onTriggerSos,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (ui.isCapturingSos) "CAPTURING SOS AUDIO..." else "TRIGGER SOS PANIC ALERT", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF0F172A),
+                border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("FAMILY COORDINATION", style = MaterialTheme.typography.labelSmall, color = Color(0xFF22D3EE))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onRequestExtraTime, modifier = Modifier.weight(1f)) { Text("Ask +15m TikTok") }
+                        OutlinedButton(onClick = onAllowScreenCast, modifier = Modifier.weight(1f)) { Text("Allow Screen Cast") }
+                    }
+                    OutlinedTextField(value = chatMsg, onValueChange = { chatMsg = it }, label = { Text("Message Parent") }, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        onClick = {
+                            if (chatMsg.isNotBlank()) {
+                                onSendChat(chatMsg)
+                                chatMsg = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Send Family Chat", color = Color.White)
+                    }
+                }
+            }
         }
     }
 }

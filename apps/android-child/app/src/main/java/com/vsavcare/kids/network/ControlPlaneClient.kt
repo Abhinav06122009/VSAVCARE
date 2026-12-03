@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import com.vsavcare.kids.BuildConfig
 import com.vsavcare.kids.policy.KeywordMatch
+import com.vsavcare.kids.policy.OfflineQueueStore
 import com.vsavcare.kids.policy.PolicyRepository
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -234,13 +235,22 @@ object ControlPlaneClient {
         })
     }
 
-    fun sendSosAlert(context: Context, lat: Double?, lon: Double?, note: String) {
+    fun sendSosAlert(
+        context: Context,
+        lat: Double?,
+        lon: Double?,
+        note: String,
+        audioBase64: String? = null,
+        audioDurationSeconds: Int = 0
+    ) {
         val token = PolicyRepository.getToken(context) ?: return
         val deviceId = PolicyRepository.getDeviceId(context) ?: return
         postAuthorized(context, token, "/api/devices/$deviceId/sos", JSONObject().apply {
             if (lat != null) put("latitude", lat)
             if (lon != null) put("longitude", lon)
             put("note", note)
+            if (audioBase64 != null) put("audioBase64", audioBase64)
+            put("audioDurationSeconds", audioDurationSeconds)
         })
     }
 
@@ -263,8 +273,13 @@ object ControlPlaneClient {
                     .addHeader("Authorization", "Bearer $token")
                     .post(body.toString().toRequestBody(jsonMedia))
                     .build()
-                http.newCall(req).execute().close()
+                http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) {
+                        OfflineQueueStore.enqueue(context.applicationContext, path, body)
+                    }
+                }
             } catch (_: Exception) {
+                OfflineQueueStore.enqueue(context.applicationContext, path, body)
             }
         }.start()
     }

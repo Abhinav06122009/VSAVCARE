@@ -14,6 +14,7 @@
     "dev:web": "npm --workspace=apps/web run dev",
     "dev:sim": "npm --workspace=apps/child-simulator run dev",
     "build": "npm --workspace=packages/shared run build && npm --workspace=apps/backend run build && npm --workspace=apps/web run build && npm --workspace=apps/child-simulator run build",
+    "test:unit": "npx tsx --test packages/shared/tests/*.test.ts apps/backend/tests/*.test.ts apps/child-simulator/tests/*.test.ts",
     "test:e2e": "npm --workspace=apps/child-simulator run test:e2e"
   },
   "engines": {

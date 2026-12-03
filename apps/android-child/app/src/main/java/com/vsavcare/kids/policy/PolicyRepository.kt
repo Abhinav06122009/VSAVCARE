@@ -29,22 +29,34 @@ object PolicyRepository {
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_POLICY_JSON = "cached_policy_json"
     private const val KEY_SERVER_URL = "server_url"
+    private const val KEY_DISCLOSURE_ACCEPTED = "prominent_disclosure_accepted"
 
     @Volatile
     private var cachedPolicy: JSONObject? = null
 
     private val defaultRiskLexicon: Map<String, Pair<String, List<String>>> = mapOf(
-        "self_harm_suicide" to ("critical" to listOf("suicide", "kill myself", "end it all", "self harm", "worthless", "want to die")),
-        "bullying" to ("high" to listOf("kill yourself", "nobody likes you", "loser", "kys", "humiliate")),
-        "sexual_content" to ("high" to listOf("send nudes", "onlyfans", "nsfw", "sexting", "porn")),
-        "scams_grooming" to ("critical" to listOf("dont tell your parents", "keep this secret", "meet alone", "send gift card", "home alone", "send otp", "free robux", "claim your prize")),
-        "drugs" to ("high" to listOf("weed", "cocaine", "vape", "edibles", "xanax", "fentanyl", "buy pills")),
-        "alcohol" to ("medium" to listOf("vodka", "tequila", "wasted", "fake id", "buy alcohol")),
-        "violence" to ("critical" to listOf("bring a gun", "stab", "shoot up", "bomb", "weapon")),
-        "gambling" to ("medium" to listOf("sportsbook", "parlay", "online casino", "crypto bet")),
-        "amativeness" to ("low" to listOf("run away with me", "secret boyfriend", "secret girlfriend")),
+        "self_harm_suicide" to ("critical" to listOf("suicide", "kill myself", "end it all", "self harm", "worthless", "want to die", "mar jaunga", "mar jaungi", "jeena nahi", "khudkhushi")),
+        "bullying" to ("high" to listOf("kill yourself", "nobody likes you", "loser", "kys", "humiliate", "mar ja", "aukaat", "nikamma", "chapri", "beizzati")),
+        "sexual_content" to ("high" to listOf("send nudes", "onlyfans", "nsfw", "sexting", "porn", "nudes bhej", "pic bhej")),
+        "scams_grooming" to ("critical" to listOf("dont tell your parents", "keep this secret", "meet alone", "send gift card", "home alone", "send otp", "free robux", "claim your prize", "ghar mat bata", "mummy papa ko mat bolna", "otp bhej", "paise bhej", "akele mil")),
+        "drugs" to ("high" to listOf("weed", "cocaine", "vape", "edibles", "xanax", "fentanyl", "buy pills", "ganja", "sutta", "nashe")),
+        "alcohol" to ("medium" to listOf("vodka", "tequila", "wasted", "fake id", "buy alcohol", "daaru", "sharab")),
+        "violence" to ("critical" to listOf("bring a gun", "stab", "shoot up", "bomb", "weapon", "chaku", "katta")),
+        "gambling" to ("medium" to listOf("sportsbook", "parlay", "online casino", "crypto bet", "satta", "ipl satta")),
+        "amativeness" to ("low" to listOf("run away with me", "secret boyfriend", "secret girlfriend", "bhaag chalte hai")),
         "religion_ethnicity" to ("high" to listOf("hate group", "supremacy", "extremist")),
-        "profanity" to ("low" to listOf("wtf", "stfu"))
+        "profanity" to ("low" to listOf("wtf", "stfu", "bakwas band kar"))
+    )
+
+    private val defaultStudyWhitelist = setOf(
+        "xyz.penpencil.physicswala",
+        "in.gov.diksha.app",
+        "org.khanacademy.android",
+        "com.adobe.reader",
+        "com.google.android.apps.classroom",
+        "com.google.android.apps.docs",
+        "com.android.calculator2",
+        "com.android.dialer"
     )
 
     private fun prefs(context: Context) = EncryptedSharedPreferences.create(
@@ -68,6 +80,13 @@ object PolicyRepository {
 
     fun getServerUrl(context: Context): String =
         prefs(context).getString(KEY_SERVER_URL, null) ?: "http://192.168.1.2:4000"
+
+    fun isDisclosureAccepted(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DISCLOSURE_ACCEPTED, false)
+
+    fun saveDisclosureAccepted(context: Context) {
+        prefs(context).edit().putBoolean(KEY_DISCLOSURE_ACCEPTED, true).apply()
+    }
 
     fun savePolicyJson(context: Context, policyJson: String) {
         cachedPolicy = JSONObject(policyJson)
@@ -103,6 +122,18 @@ object PolicyRepository {
             return false
         }
         val policy = getPolicy(context) ?: return false
+
+        // Study / Exam Focus Mode (Whitelist-only study apps)
+        if (policy.optBoolean("studyFocusModeEnabled", false)) {
+            val studyArr = policy.optJSONArray("studyWhitelistPackages")
+            val allowedStudy = mutableSetOf<String>()
+            if (studyArr != null) {
+                for (i in 0 until studyArr.length()) allowedStudy.add(studyArr.getString(i))
+            } else {
+                allowedStudy.addAll(defaultStudyWhitelist)
+            }
+            return packageName !in allowedStudy
+        }
 
         // Check Always Allowed
         val limits = policy.optJSONArray("appLimits") ?: JSONArray()

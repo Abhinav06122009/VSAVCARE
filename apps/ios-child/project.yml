@@ -1,0 +1,61 @@
+name: VSAVCAREKids
+options:
+  bundleIdPrefix: com.vsavcare
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  VSAVCAREKids:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Shared
+    entitlements:
+      path: VSAVCAREKids.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vsavcare.kids
+        INFOPLIST_FILE: App/Info.plist
+    dependencies:
+      - target: DeviceActivityMonitorExtension
+      - target: ShieldConfigurationExtension
+      - target: ShieldActionExtension
+
+  DeviceActivityMonitorExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/DeviceActivityMonitorExtension
+      - path: Shared
+    entitlements:
+      path: VSAVCAREKids.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vsavcare.kids.monitor
+        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.deviceactivity.monitor-extension
+
+  ShieldConfigurationExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/ShieldConfigurationExtension
+      - path: Shared
+    entitlements:
+      path: VSAVCAREKids.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vsavcare.kids.shield-config
+        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.ManagedSettingsUI.shield-configuration-service
+
+  ShieldActionExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/ShieldActionExtension
+      - path: Shared
+    entitlements:
+      path: VSAVCAREKids.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vsavcare.kids.shield-action
+        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.ManagedSettings.shield-action-service
